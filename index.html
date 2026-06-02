@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>Seismic Rings · 地震年轮</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; background:#0b0b0e; overflow:hidden;
+    font-family: ui-monospace,"SF Mono",Menlo,monospace; -webkit-text-size-adjust:100%; }
+  #bar {
+    position:fixed; top:16px; left:0; right:0; z-index:10;
+    display:flex; gap:10px; justify-content:center; align-items:center; flex-wrap:wrap;
+    padding:0 10px; color:rgba(220,225,235,0.7); font-size:12px;
+  }
+  #bar select, #bar button { background:#15151b; color:#e8e4dc; border:1px solid #2a2a32;
+    border-radius:6px; padding:6px 9px; font-family:inherit; font-size:12px; }
+  #bar button { background:#7b6cff; color:#0b0b0e; font-weight:600; cursor:pointer; }
+  #title { position:fixed; top:58px; left:0; right:0; text-align:center; z-index:10;
+    color:rgba(220,225,235,0.85); letter-spacing:3px; font-size:13px; pointer-events:none; padding:0 10px; }
+  #title small { display:block; margin-top:5px; color:rgba(180,190,205,0.4); font-size:10px; letter-spacing:1px; }
+  #legend { position:fixed; bottom:18px; left:0; right:0; text-align:center; z-index:10;
+    color:rgba(180,190,205,0.45); font-size:10px; letter-spacing:1px; padding:0 14px; line-height:1.6; }
+  #status { position:fixed; top:50%; left:0; right:0; text-align:center; z-index:20;
+    color:rgba(200,210,225,0.6); font-size:13px; letter-spacing:2px; }
+  @media (max-width:640px) {
+    #bar { top:10px; gap:7px; font-size:11px; }
+    #bar select, #bar button { padding:5px 7px; font-size:11px; }
+    #bar .lbl { display:none; }                 /* 窄屏隐藏「地区/范围」文字标签省空间 */
+    #title { top:96px; font-size:11px; letter-spacing:2px; }
+    #legend { font-size:9px; letter-spacing:0; }
+  }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <span class="lbl">地区</span>
+    <select id="region">
+      <option value="japan">日本</option>
+      <option value="taiwan">台湾</option>
+      <option value="california">加州</option>
+      <option value="alaska">阿拉斯加</option>
+      <option value="mexico">墨西哥</option>
+      <option value="chile">智利</option>
+      <option value="indonesia">印尼</option>
+      <option value="newzealand">新西兰</option>
+      <option value="nepal">喜马拉雅</option>
+      <option value="turkey">土耳其</option>
+      <option value="italy">意大利</option>
+      <option value="global">全球 M5+</option>
+      <option value="global6">全球大震 M6+</option>
+    </select>
+    <span class="lbl">范围</span>
+    <select id="range">
+      <optgroup label="全历史">
+        <option value="all">百年大震 M7+（自1900）</option>
+      </optgroup>
+      <optgroup label="滚动窗口">
+        <option value="rolling:1">近 1 年</option>
+        <option value="rolling:2">近 2 年</option>
+        <option value="rolling:3">近 3 年</option>
+      </optgroup>
+      <optgroup label="具体年份" id="yearGroup"></optgroup>
+    </select>
+    <button id="reload">加载</button>
+  </div>
+  <div id="title"></div>
+  <div id="legend">浅源 <span style="color:#ffb36b">●</span> 暖 ←→ 深源 <span style="color:#5bb0ff">●</span> 冷　·　刻度长度/亮度 = 震级　·　螺旋由内向外推进时间　·　大震有光晕</div>
+  <div id="status">加载中…</div>
+<script>
+const REGIONS = {
+  japan:      { name:'日本',       minmag:4.5, box:{minlatitude:24,maxlatitude:46,minlongitude:122,maxlongitude:150} },
+  taiwan:     { name:'台湾',       minmag:4.0, box:{minlatitude:21,maxlatitude:26,minlongitude:119,maxlongitude:123} },
+  california: { name:'加州',       minmag:3.5, box:{minlatitude:32,maxlatitude:42,minlongitude:-125,maxlongitude:-114} },
+  alaska:     { name:'阿拉斯加',   minmag:4.5, box:{minlatitude:50,maxlatitude:72,minlongitude:-180,maxlongitude:-130} },
+  mexico:     { name:'墨西哥',     minmag:4.0, box:{minlatitude:14,maxlatitude:33,minlongitude:-118,maxlongitude:-86} },
+  chile:      { name:'智利',       minmag:4.5, box:{minlatitude:-46,maxlatitude:-17,minlongitude:-76,maxlongitude:-66} },
+  indonesia:  { name:'印尼',       minmag:4.5, box:{minlatitude:-11,maxlatitude:6,minlongitude:95,maxlongitude:141} },
+  newzealand: { name:'新西兰',     minmag:4.0, box:{minlatitude:-48,maxlatitude:-34,minlongitude:165,maxlongitude:180} },
+  nepal:      { name:'喜马拉雅',   minmag:4.5, box:{minlatitude:26,maxlatitude:36,minlongitude:78,maxlongitude:98} },
+  turkey:     { name:'土耳其',     minmag:4.0, box:{minlatitude:35,maxlatitude:43,minlongitude:25,maxlongitude:45} },
+  italy:      { name:'意大利',     minmag:3.5, box:{minlatitude:36,maxlatitude:47,minlongitude:6,maxlongitude:19} },
+  global:     { name:'全球',       minmag:5.0, box:null },
+  global6:    { name:'全球大震',   minmag:6.0, box:null },
+};
+const MONTHS = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+const DEPTH_STOPS = ['#ffb36b', '#ff6b8a', '#7b6cff', '#5bb0ff', '#2ec5b6'];
+const THIS_YEAR = 2026;   // 注入避免依赖运行时；下拉到 2010（含 2011 东日本大震）
+
+let DATA = null, LOADING = true, ERR = null, RAMP = [], reqId = 0;
+function depthColor(t) {
+  if (!RAMP.length) RAMP = DEPTH_STOPS.map(h => color(h));
+  const seg = (RAMP.length - 1) * constrain(t, 0, 0.9999);
+  const i = Math.floor(seg);
+  return lerpColor(RAMP[i], RAMP[i + 1], seg - i);
+}
+function fmt(d) { return d.toISOString().slice(0, 10); }
+
+function buildYears() {
+  const g = document.getElementById('yearGroup');
+  for (let y = THIS_YEAR - 1; y >= 2010; y--) {
+    const o = document.createElement('option');
+    o.value = 'year:' + y;
+    o.textContent = y + (y === 2011 ? ' · 东日本大震' : '');
+    g.appendChild(o);
+  }
+}
+
+async function load() {
+  const myId = ++reqId;   // 只采用最新一次请求，防并发覆盖
+  LOADING = true; ERR = null; redraw();
+  const region = document.getElementById('region').value;
+  const rv = document.getElementById('range').value;
+  const R = REGIONS[region];
+  let start, end, minmag = R.minmag, lim = 8000;
+  if (rv === 'all') {                                  // 全历史：高阈值压到可画 + 拉满上限
+    start = new Date(Date.UTC(1900, 0, 1)); end = new Date();
+    minmag = Math.max(R.minmag, 7.0); lim = 20000;
+  } else if (rv.startsWith('rolling:')) {
+    const yrs = +rv.split(':')[1];
+    end = new Date(); start = new Date(); start.setFullYear(start.getFullYear() - yrs);
+  } else {
+    const y = +rv.split(':')[1];
+    start = new Date(Date.UTC(y, 0, 1)); end = new Date(Date.UTC(y, 11, 31, 23, 59, 59));
+  }
+  let url = `https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&orderby=time-asc&limit=${lim}`
+          + `&starttime=${fmt(start)}&endtime=${fmt(end)}&minmagnitude=${minmag}`;
+  if (R.box) url += `&minlatitude=${R.box.minlatitude}&maxlatitude=${R.box.maxlatitude}`
+                  + `&minlongitude=${R.box.minlongitude}&maxlongitude=${R.box.maxlongitude}`;
+  try {
+    const res = await fetch(url);
+    const j = await res.json();
+    if (myId !== reqId) return;   // 已有更新的请求，丢弃本次结果
+    const q = j.features.map(x => ({ t: x.properties.time, m: x.properties.mag, d: x.geometry.coordinates[2] }))
+                        .filter(e => e.m != null).sort((a, b) => a.t - b.t);
+    DATA = { q, regionName: R.name, minmag, from: fmt(start), to: fmt(end) };
+  } catch (e) { if (myId === reqId) ERR = '加载失败：' + e.message; }
+  if (myId !== reqId) return;
+  LOADING = false; redraw();
+}
+
+function setup() {
+  createCanvas(windowWidth, windowHeight);
+  pixelDensity(min(2, window.devicePixelRatio || 1) >= 2 ? 2 : 1);
+  noLoop();
+  buildYears();
+  document.getElementById('reload').onclick = load;
+  document.getElementById('region').onchange = load;
+  document.getElementById('range').onchange = load;
+  load();
+}
+function windowResized() { resizeCanvas(windowWidth, windowHeight); redraw(); }
+
+function draw() {
+  background(11, 11, 14);
+  const st = document.getElementById('status');
+  if (LOADING) { st.textContent = '加载中…'; st.style.display = 'block'; document.getElementById('title').innerHTML = ''; return; }
+  if (ERR) { st.textContent = ERR; st.style.display = 'block'; return; }
+  st.style.display = 'none';
+
+  const q = DATA.q;
+  document.getElementById('title').innerHTML =
+    `${DATA.regionName} · 地震年轮 · M${DATA.minmag}+`
+    + `<small>${DATA.from} – ${DATA.to} · ${q.length} 次地震</small>`;
+  if (!q.length) { st.textContent = '该范围无数据'; st.style.display = 'block'; return; }
+
+  const cx = width / 2, cy = height / 2;
+  const minDim = min(width, height);
+  const portrait = height > width;
+  const r0 = minDim * 0.05, r1 = minDim * (portrait ? 0.40 : 0.42);
+  const t0 = q[0].t, t1 = q[q.length - 1].t, span = t1 - t0 || 1;
+  const spanYears = span / (365.25 * 864e5);
+  // 跨度 ≤3 年 → 一圈≈一月；更长 → 一圈≈一年
+  const byMonth = spanYears <= 3;
+  const TURNS = Math.max(4, Math.round(byMonth ? span / (30.4 * 864e5) : spanYears));
+  document.querySelector('#title small').textContent =
+    `${DATA.from} – ${DATA.to} · ${q.length} 次地震 · 一圈≈${byMonth ? '1月' : '1年'}`;
+
+  // 螺旋导引线
+  noFill(); stroke(255, 255, 255, 9); strokeWeight(0.5);
+  beginShape();
+  for (let f = 0; f <= 1; f += 0.0015) {
+    const th = f * TWO_PI * TURNS - HALF_PI, r = r0 + f * (r1 - r0);
+    vertex(cx + cos(th) * r, cy + sin(th) * r);
+  }
+  endShape();
+
+  // 顶部标注：月跨度标月份；年跨度标年份（按 10/20 年间隔避免拥挤）
+  textAlign(CENTER, CENTER); textSize(minDim < 500 ? 7 : 8); noStroke();
+  fill(200, 210, 225, 38);
+  if (byMonth && TURNS <= 18) {
+    for (let k = 0; k <= TURNS; k++) {
+      const f = k / TURNS, r = r0 + f * (r1 - r0);
+      text(MONTHS[new Date(t0 + f * span).getMonth()], cx, cy - r - 7);
+    }
+  } else if (!byMonth) {
+    const decadeStep = TURNS > 60 ? 20 : 10;
+    for (let k = 0; k <= TURNS; k++) {
+      const f = k / TURNS, r = r0 + f * (r1 - r0);
+      const yr = new Date(t0 + f * span).getFullYear();
+      if (yr % decadeStep === 0) text(yr, cx, cy - r - 7);
+    }
+  }
+
+  let big = q[0];
+  for (const e of q) if (e.m > big.m) big = e;
+
+  const maxMag = Math.max(7.8, big.m);
+  blendMode(ADD);
+  for (const e of q) {
+    const f = (e.t - t0) / span;
+    const th = f * TWO_PI * TURNS - HALF_PI, r = r0 + f * (r1 - r0);
+    const len = map(e.m, DATA.minmag, maxMag, minDim * 0.006, minDim * 0.05, true);
+    const w = map(e.m, DATA.minmag, maxMag, 0.8, 3.2, true);
+    const a = map(e.m, DATA.minmag, maxMag, 60, 255, true);
+    const col = depthColor(map(e.d, 0, 250, 0, 1, true));
+    const dx = cos(th), dy = sin(th);
+    stroke(red(col), green(col), blue(col), a); strokeWeight(w);
+    line(cx + dx * (r - len / 2), cy + dy * (r - len / 2), cx + dx * (r + len / 2), cy + dy * (r + len / 2));
+    if (e.m >= 6.0) {
+      noStroke(); fill(red(col), green(col), blue(col), 40);
+      circle(cx + dx * (r + len / 2), cy + dy * (r + len / 2), map(e.m, 6, maxMag, minDim * 0.012, minDim * 0.035));
+    }
+  }
+  blendMode(BLEND);
+
+  // 最大震标注
+  const f = (big.t - t0) / span, th = f * TWO_PI * TURNS - HALF_PI, r = r0 + f * (r1 - r0);
+  const off = minDim * 0.05;
+  noStroke(); fill(235, 240, 250, 210); textSize(minDim < 500 ? 9 : 11); textAlign(CENTER, CENTER);
+  text('M' + big.m.toFixed(1), cx + cos(th) * (r + off), cy + sin(th) * (r + off));
+
+  noStroke(); fill(230, 235, 245, 55); circle(cx, cy, 4);
+}
+</script>
+</body>
+</html>
